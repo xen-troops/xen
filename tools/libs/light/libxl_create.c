@@ -1949,6 +1949,7 @@ const libxl__device_type *device_type_tbl[] = {
     &libxl__virtio_devtype,
     &libxl__p9_devtype,
     &libxl__vgsx_devtype,
+    &libxl__vrctrl_devtype,
     NULL
 };
 
