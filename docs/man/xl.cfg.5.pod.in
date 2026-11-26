@@ -1770,6 +1770,66 @@ Specifies OS ID.
 
 =back
 
+=over 4
+
+=item B<vrctrl=[ "VRCTRL_SPEC_STRING", "VRCTRL_SPEC_STRING", ...]>
+
+Specifies the virtual remote control device for the guest. The device
+exists only in the backend domain. It signals a remote processor exactly
+when the guest is created and destroyed, so the guest can be set up there
+and its resources released. The device also describes which resources and
+memory regions the guest needs on that side. The settings are written to
+the backend directory in xenstore, so the guest can read but not change
+them.
+
+Each B<VRCTRL_SPEC_STRING> is a comma-separated list of C<KEY=VALUE>
+settings from the following list:
+
+=over 4
+
+=item B<backend=domain-id>
+
+Specifies the backend domain name or id. Mandatory.
+
+=item B<guest-id=NUMBER>
+
+Specifies the ID that identifies the guest on the remote side. It stays
+the same across domain restarts, so the resources of the previous
+instance of the guest can be released. Mandatory.
+
+The guest ID takes 4 bits of the MFIS message, so it must be in the
+range 0..15.
+
+=item B<rpmsg-mfis=NUMBER>
+
+Specifies the MFIS channel (0..63) used by the guest for RPMsg. Mandatory.
+
+=item B<exclusive=NAME[;NAME...]>
+
+Specifies the resources that only this guest is allowed to use.
+The names are passed to the backend as is.
+
+=item B<shared=NAME[;NAME...]>
+
+Specifies the resources that this guest can share with other guests.
+The names are passed to the backend as is.
+
+=item B<regions=ADDR:SIZE[;ADDR:SIZE...]>
+
+Specifies the memory regions the guest is allowed to share with the remote
+side. B<ADDR> is the guest address of the region and B<SIZE> is its
+size in bytes.
+
+B<ADDR> and B<SIZE> must be multiples of 64 KiB (0x10000), and the region
+must end within the first 4 GB. With this granularity the backend passes
+a whole region in one 32-bit MFIS message
+(16 bits for the address and 16 bits for the size), so each region is
+sent atomically and all commands of the protocol have the same format.
+
+=back
+
+=back
+
 =head2 Paravirtualised (PV) Guest Specific Options
 
 The following options apply only to Paravirtual (PV) guests.
