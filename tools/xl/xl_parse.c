@@ -1411,6 +1411,155 @@ out:
     if (rc) exit(EXIT_FAILURE);
 }
 
+#define VRCTRL_MFIS_CHANNEL_MAX 63
+/* The guest ID is 4 bits in the MFIS message */
+#define VRCTRL_GUEST_ID_MAX     15
+/* Every region is one 32-bit MFIS message: 16-bit address, 16-bit size */
+#define VRCTRL_REGION_ALIGN     0x10000ULL
+#define VRCTRL_REGION_LIMIT     0x100000000ULL
+
+/*
+ * "ADDR:SIZE[;ADDR:SIZE...]", both 64 KiB aligned and within 4 GiB.
+ * The values are passed to the backend domain as is.
+ */
+static int check_vrctrl_regions(const char *regions)
+{
+    char *buf, *item, *end, *saveptr = NULL;
+    unsigned long long addr, size;
+    int count = 0;
+    int rc = ERROR_INVAL;
+
+    buf = xstrdup(regions);
+
+    for (item = strtok_r(buf, ";", &saveptr); item;
+         item = strtok_r(NULL, ";", &saveptr)) {
+        errno = 0;
+        addr = strtoull(item, &end, 0);
+        if (errno || end == item || *end != ':')
+            goto out;
+
+        item = end + 1;
+        size = strtoull(item, &end, 0);
+        if (errno || end == item || *end != '\0' || !size ||
+            addr + size < addr)
+            goto out;
+
+        if (((addr | size) & (VRCTRL_REGION_ALIGN - 1)) ||
+            addr + size > VRCTRL_REGION_LIMIT)
+            goto out;
+
+        count++;
+    }
+
+    if (count)
+        rc = 0;
+
+out:
+    free(buf);
+    return rc;
+}
+
+static int parse_vrctrl_config(libxl_device_vrctrl *vrctrl, char *token,
+                               bool *has_backend, bool *has_guest_id,
+                               bool *has_rpmsg_mfis)
+{
+    char *oparg;
+    unsigned long val;
+
+    if (MATCH_OPTION("backend", token, oparg)) {
+        replace_string(&vrctrl->backend_domname, oparg);
+        *has_backend = true;
+    } else if (MATCH_OPTION("guest-id", token, oparg)) {
+        val = parse_ulong(oparg);
+        if (val > VRCTRL_GUEST_ID_MAX) {
+            fprintf(stderr, "Invalid guest-id \"%s\" in vrctrl spec "
+                    "(expected 0..%d)\n", oparg, VRCTRL_GUEST_ID_MAX);
+            return ERROR_INVAL;
+        }
+        vrctrl->guest_id = val;
+        *has_guest_id = true;
+    } else if (MATCH_OPTION("rpmsg-mfis", token, oparg)) {
+        val = parse_ulong(oparg);
+        if (val > VRCTRL_MFIS_CHANNEL_MAX) {
+            fprintf(stderr, "Invalid rpmsg-mfis \"%s\" in vrctrl spec "
+                    "(expected 0..%d)\n", oparg, VRCTRL_MFIS_CHANNEL_MAX);
+            return ERROR_INVAL;
+        }
+        vrctrl->rpmsg_mfis = val;
+        *has_rpmsg_mfis = true;
+    } else if (MATCH_OPTION("exclusive", token, oparg)) {
+        replace_string(&vrctrl->exclusive, oparg);
+    } else if (MATCH_OPTION("shared", token, oparg)) {
+        replace_string(&vrctrl->shared, oparg);
+    } else if (MATCH_OPTION("regions", token, oparg)) {
+        if (check_vrctrl_regions(oparg)) {
+            fprintf(stderr, "Invalid regions \"%s\" in vrctrl spec "
+                    "(expected ADDR:SIZE[;ADDR:SIZE...], 64 KiB aligned, "
+                    "within 4 GiB)\n", oparg);
+            return ERROR_INVAL;
+        }
+        replace_string(&vrctrl->regions, oparg);
+    } else {
+        fprintf(stderr, "Unknown string \"%s\" in vrctrl spec\n", token);
+        return ERROR_INVAL;
+    }
+
+    return 0;
+}
+
+static void parse_vrctrl_list(const XLU_Config *config,
+                              libxl_domain_config *d_config)
+{
+    XLU_ConfigList *vrctrls;
+    const char *item;
+    char *buf = NULL;
+    int rc;
+
+    if (!xlu_cfg_get_list (config, "vrctrl", &vrctrls, 0, 0)) {
+        int entry = 0;
+        while ((item = xlu_cfg_get_listitem(vrctrls, entry)) != NULL) {
+            libxl_device_vrctrl *vrctrl;
+            bool has_backend = false;
+            bool has_guest_id = false;
+            bool has_rpmsg_mfis = false;
+            char *p;
+
+            vrctrl = ARRAY_EXTEND_INIT(d_config->vrctrls,
+                                       d_config->num_vrctrls,
+                                       libxl_device_vrctrl_init);
+            buf = xstrdup(item);
+            p = strtok(buf, ",");
+            while (p != NULL)
+            {
+                while (*p == ' ') p++;
+
+                rc = parse_vrctrl_config(vrctrl, p, &has_backend,
+                                         &has_guest_id, &has_rpmsg_mfis);
+                if (rc) goto out;
+
+                p = strtok (NULL, ",");
+            }
+
+            if (!has_backend || !has_guest_id || !has_rpmsg_mfis) {
+                fprintf(stderr, "vrctrl spec \"%s\" must set backend, "
+                        "guest-id and rpmsg-mfis\n", item);
+                rc = ERROR_INVAL;
+                goto out;
+            }
+
+            free(buf);
+            buf = NULL;
+            entry++;
+        }
+    }
+
+    rc = 0;
+
+out:
+    free(buf);
+    if (rc) exit(EXIT_FAILURE);
+}
+
 void parse_config_data(const char *config_source,
                        const char *config_data,
                        int config_len,
@@ -3168,6 +3317,7 @@ skip_usbdev:
 
     parse_vkb_list(config, d_config);
     parse_vgsx_list(config, d_config);
+    parse_vrctrl_list(config, d_config);
 
     d_config->virtios = NULL;
     d_config->num_virtios = 0;
